@@ -1,0 +1,11 @@
+**/.state/
+**/.packages/
+**/.venv/
+**/python.txt
+**/__pycache__/
+*.pyc
+*.log
+.env*
+*.mp4
+*.mkv
+*.wav

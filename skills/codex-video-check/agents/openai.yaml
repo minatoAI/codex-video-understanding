@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex 视频能力检测"
+  short_description: "检查当前会话的视频工具，并按需用合成音画验证 Responses API"
+  default_prompt: "使用 $codex-video-check 检测我的 Codex 视频能力，先做离线检查。"
