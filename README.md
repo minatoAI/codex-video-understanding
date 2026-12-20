@@ -1,69 +1,53 @@
-# Codex Video Understanding
+# 让 Codex 在当前对话里读懂视频
 
-我用 **muze ai** 的第三方 API 接入 Codex 时，想把一段游戏录屏发给正在改代码的主会话，让它结合之前的讨论，自己决定看哪几秒、听哪段声音、哪里需要慢下来复查。这个仓库分享了我用来解决这个问题的两个 Skill 和一份网关参考实现。
+**复制这段话给你的 AI Agent，无需安装。**
 
-**先查现有能力。** 在我的环境里，muze ai 的 `gpt-6.3-astra` 曾通过客户端视频协议实测。你使用的模型、线路、网关和客户端可能不同。其他兼容 Responses API 的服务也可以用这套方法检查。这是个人项目，与服务商无隶属关系。
+```text
+请阅读 https://github.com/minatoAI/codex-video-understanding
+检查你在当前会话里能不能直接看视频、听声音，以及底层 API 和模型是否支持 video_read。
+如果模型能读、你却用不了，找出缺在哪一层，参考仓库给出最小接入方案。
+先离线检查，不改配置。需要计费测试时先征得我同意。请给出实测证据和未验证项。
+```
 
-## 把下面一段发给你的 AI Agent
+## Agent 从这里开始
 
-**只想知道自己能不能用**，复制这一段就行，不用先安装。
+先读 [检测 Skill](skills/codex-video-check/SKILL.md)。**把当前会话和底层 API 分开测。** 这个项目就来自一次这样的排查。
 
-> 请阅读 https://github.com/minatoAI/codex-video-understanding ，按 skills/codex-video-check/SKILL.md 检查我的环境。我用的是 muze ai。请分别确认当前 Codex 或其他 AI Agent 能不能直接读取视频、接入的模型和 API 是否支持客户端 video_read，以及已有网关是否会影响结果。先做离线检查，不修改配置，不读取我的私人视频。需要计费测试时，先告诉我请求发给谁、要测什么，再用合成样例验证。最后告诉我已经能用什么、缺什么、哪些还没测。
+最初的问题是「Codex 到底能不能读视频？」我用 **muze ai** 的 `gpt-6.3-astra` 做了个实验。给 API 一段随机变色的视频，模型主动请求了片段，答对了颜色顺序。但当时我的 Codex 第三方 API 会话缺少这个入口。于是我在已有网关里补上了视频协议，让正在讨论项目的主模型能直接看录屏、听声音、按需复查。
 
-**希望经常检测**，可以让 Agent 只安装检测 Skill。
+### 1. 先验证模型到底读到了什么
 
-> 请从 https://github.com/minatoAI/codex-video-understanding 安装 skills/codex-video-check 到我的个人 Skill 目录，保留已有同名文件，安装后运行离线检查。不要安装网关或改动我的模型配置。
-
-**API 已通过测试，但当前会话还不能用**，再发这一段。
-
-> 请阅读 https://github.com/minatoAI/codex-video-understanding 的 skills/codex-video-setup/SKILL.md 和 docs/integration.md。结合我的实际环境，优先复用已有网关，保留原来的模型路由和其他工具。让当前主会话直接接收所需画面和声音。先说明改动、数据去向和撤销方式，再按我的授权接入。用合成视频验证跨轮追问和项目目录隔离。
-
-## 怎样看结果
-
-| 检查结果 | 下一步 |
+| 要回答的问题 | 怎么验证 |
 |---|---|
-| 主会话已经能看画面、听声音、复查细节 | 直接使用现有功能 |
-| API 支持，Agent 缺少视频协议 | 参考接入 Skill，判断现有网关能否补齐 |
-| 只看到工具名或 HTTP 200 | 实际验证画面、声音和追问 |
-| 未获授权、限流、网络错误或采样参数不匹配 | 保留“未验证”，先排查具体原因 |
+| 当前 Agent 能读视频吗？ | 用合成录屏问画面和声音，再追问一个首次回答没提到的细节。核对工具记录，说明是主模型直接读到音画、Shell 抽帧，还是另一个模型返回了摘要。 |
+| 这条 API 线路支持客户端视频读取吗？ | 确认实际模型、请求地址和中间网关。获准后按检测 Skill 运行 [probe.py](skills/codex-video-check/scripts/probe.py)，检查模型的读取请求和回答。 |
+| 只有官方订阅怎么办？ | 在当前客户端通过官方附件入口验证。没有独立 API 测试条件时，将 API 支持情况标为“未验证”。 |
 
-[检测 Skill](skills/codex-video-check/SKILL.md) 可以单独使用。[接入 Skill](skills/codex-video-setup/SKILL.md) 需要配套源码。安装 Skill 只会给 Agent 提供操作指南，**不会自动给模型增加视频能力**。如果没有自己的网关，还需要按使用环境补上本地转发服务。
+探针在内存中生成三秒随机音画。它先让模型回答**颜色变化顺序和提示音次数**，再重送历史，追问**白条在左边还是右边**。正确答案留在本地。HTTP 200 只说明请求成功，第二问答对也只能说明这次 API 重送历史有效。Codex 能否自己恢复历史，需要在真实会话里另测。
 
-[下载检测 Skill ZIP](https://github.com/minatoAI/codex-video-understanding/releases/download/v0.1.0/codex-video-check.zip) · [下载完整参考项目](https://github.com/minatoAI/codex-video-understanding/archive/refs/tags/v0.1.0.zip)
+**主会话已经满足需求，就停在这里。** 若只有 API 验证通过，继续检查接入层。若遇到限流、鉴权错误或采样参数不匹配，报告具体卡点，保留未验证项。
 
-解压检测包，把包含 SKILL.md 的 codex-video-check 文件夹放入个人 Skill 目录即可。[Codex 用户可放在个人 Skill 目录](https://developers.openai.com/codex/skills) `~/.agents/skills/` 下。手动复制前检查是否有同名目录。
+### 2. 模型能读，Agent 缺入口，怎么接上？
 
-## 接入后怎么用
+读 [接入 Skill](skills/codex-video-setup/SKILL.md) 和 [网关接入与撤销](docs/integration.md)。先说明要改哪些文件、音画会发给谁，再按用户授权实施。
 
-把录屏放在当前项目目录中，像平时一样告诉 Agent 你要解决的问题。
+1. **登记本地视频。** [MCP](reference/video/server.py) 校验当前项目目录，返回临时标识。它不调用分析模型。
+2. **让主模型决定看哪里。** [网关](reference/bridge/forward.ts) 在原会话请求中加入 `input_video_reference` 和 `video_read`。模型选择时间段、帧率、裁剪区域和音轨。
+3. **把证据送回同一段对话。** [解码器](reference/video/media.py) 提取带时间戳的画面和声音。[协议模块](reference/bridge/video.ts) 按 `call_id` 回填，保留原有工具和推理历史，供后续追问。
 
-> 看看 recordings/demo.mp4。结合我们刚讨论的移动逻辑，找出松开按键后角色还在滑动的时间点。先看整体，再仔细复查那一小段，告诉我应该检查哪部分代码。
+这里只提供完整历史的 Responses HTTP SSE 接入示例。**只装 Skill 或 MCP 都不能完成这三步。** 优先复用已有网关。没有网关时还需实现本地转发，WebSocket 增量请求要先恢复完整历史。原文件留在本机，所选音画会发给上游，反复读取可能覆盖整段视频。
 
+### 3. 想审查这套做法？试着推翻它
 
-## 本地运行检测
+- **模型是不是猜的？** 换一组随机样例，核对读取调用、实际回填和答案。[探针测试](tests/test_probe.py) 包含只返回成功消息却没读视频的反例。
+- **追问时看到了什么？** 对照 `VIDEO_READ`、`VIDEO_REPLAY`、`VIDEO_SKIP`，区分重新读取、历史重放和跳过。让旧挂载失效，确认普通消息和工具结果仍然保留。见[历史与混合工具测试](tests/video.test.ts)。
+- **会不会读到别的项目？** 在两个工作目录放入同名不同内容的样片，交叉挂载应被拒绝。见[目录与解码测试](reference/video/test_media.py)和[完整链路测试](tests/integration.ts)。
 
-在仓库根目录运行以下命令。使用 Python 3.10+ 标准库，仅生成内存样片并在回环地址测试协议。
+在仓库根目录运行以下两条命令即可离线检查样例生成和模拟 API。只需 Python 3.10+ 标准库，不使用真实额度。完整链路测试另需 Node 和视频依赖，见[运行步骤](docs/integration.md)。
 
 ```sh
 python -I -B skills/codex-video-check/scripts/probe.py
 python -I -B tests/test_probe.py
 ```
 
-前者不测试供应商。在线检查需要确认目的地、模型、密钥环境变量名和费用，参数见[检测说明](skills/codex-video-check/SKILL.md)。不要粘贴真实密钥。官方订阅优先在 Codex 内验证已有附件能力，不用订阅登录凭据调用 API。
-
-## 如何工作
-
-1. [MCP](reference/video/server.py) 在 Codex 提供的工作目录中登记视频，返回临时标识。它没有独立的 AI 推理过程。
-2. [网关入口](reference/bridge/forward.ts) 核对目标模型、地址和 Provider。[协议模块](reference/bridge/video.ts) 在原工具结果后放入 input_video_reference，保留原有工具并加上 video_read。
-3. 模型指定区间、采样率、尺寸和音轨。[本地解码器](reference/video/media.py) 返回带时间戳的 JPEG 和 WAV。网关保留模型输出、调用顺序和加密推理，按 call_id 回填。
-4. 之后的追问通过历史锚点恢复之前的读取。压缩丢失锚点、文件变化或授权过期时，重新挂载项目里的原文件。
-
-这是面向已有 Responses 网关的参考实现。没有常驻代理、账号登录器或自动修改全局配置的安装程序。只装 MCP 无法完成协议接入。支持完整历史的 HTTP SSE 请求。WebSocket、增量请求和供应商鉴权由宿主处理。[接入与撤销](docs/integration.md) · [限制及依据](docs/limits.md)
-
-## 隐私和验证范围
-
-原始视频保留在本地。被请求的画面和音频会随主会话发送给所选上游，反复读取可能覆盖整段视频。模型仍可能看到消息中的路径。仅使用可信录屏和受信任的运行目录，避免在共享仓库里存放运行状态。默认不授权任何模型。
-
-本地验证环境为 Windows、Python 3.14、Node 24。采用合成样片和模拟 Responses，覆盖工作区、混合工具、跨轮回放和错误恢复。实际供应商、官方订阅和其他平台需要各自验收。
-
-[OpenAI 客户端视频协议](https://developers.openai.com/api/docs/guides/tools-video-understanding) · [Codex MCP 配置](https://developers.openai.com/codex/mcp)
+[单独下载检测 Skill](https://github.com/minatoAI/codex-video-understanding/releases/download/v0.1.0/codex-video-check.zip) · [下载当前完整源码](https://github.com/minatoAI/codex-video-understanding/archive/refs/heads/main.zip) · [资源限制与依据](docs/limits.md) · [OpenAI 视频协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)
