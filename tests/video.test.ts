@@ -181,3 +181,57 @@ test('host adapter strips tools on fallback and avoids duplicate video tools',as
   assert.deepEqual(sent.map(x=>x.tools.length),[1,0,0,1])
   assert.equal(sent[3].tools[0].type,'video_read')
 })
+
+import { videoAvailability, videoDenied, videoReady, VideoUnavailable, withoutVideo } from '../reference/bridge/video.ts'
+
+test('only explicit video protocol denials suspend the route',()=>{
+  const rejection={error:{message:'Unsupported tool: video_read'}}
+  for(const status of [400,403,422]) assert.ok(videoDenied(status,JSON.stringify(rejection)))
+  assert.ok(videoDenied(400,{code:'unsupported_input_type',param:'input_video_reference'}))
+  assert.ok(videoDenied(403,{message:'当前账号不支持 video_read'}))
+  for(const status of [401,408,429,500,502,503]) assert.ok(!videoDenied(status,rejection))
+  for(const message of ['bad request','unsupported fps for video_read','video_read.frames not supported',
+    'unsupported tool: other','invalid video_read parameter','context_length_exceeded'])
+    assert.ok(!videoDenied(400,{message}),message)
+  assert.ok(!videoDenied(400,'bad json'))
+})
+
+test('temporary outage is scoped to route and credential, then expires',t=>{
+  t.mock.timers.enable({apis:['Date'],now:100})
+  const a=videoAvailability('demo','one')
+  a.pause()
+  assert.ok(videoAvailability('demo','one').paused())
+  assert.ok(!videoAvailability('demo','two').paused())
+  assert.ok(!videoAvailability('other','one').paused())
+  t.mock.timers.tick(60_001)
+  assert.ok(!a.paused())
+})
+
+test('strip only router tools, retain visible history, do not mutate source',()=>{
+  const tools=[{type:'namespace',name:'mcp__router_video'},{type:'function',name:'inspect'}]
+  const plain={model:'demo',tools,input:[...input,real,{type:'function_call_output',call_id:'real',output:'ok'},answer]}
+  const copy=structuredClone(plain)
+  const result=withoutVideo(plain)
+  assert.deepEqual(result.tools,[tools[1]])
+  assert.deepEqual((result.input as any[]).slice(0,-1),plain.input)
+  assert.match(JSON.stringify(result.input),/temporarily unavailable/)
+  assert.deepEqual(plain,copy)
+})
+
+test('SSE rejection after a hidden read is detected before first visible event',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'video-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  writeFileSync(join(dir,key+'.json'),JSON.stringify({workspace:dir,expires:Date.now()/1000+600}))
+  const v=videoSession(input,'outage-test',()=>{},new AbortController().signal,dir,async()=>({has_audio:false}))!
+  const body=await v.prepare({input})
+  const call={type:'video_metadata_call',execution:'client',call_id:'read',video_id:body.input[2].content[0].video_id}
+  async function* failure(message:string) {
+    yield Buffer.from('data: '+JSON.stringify({type:'response.failed',response:{error:{message}}})+'\n\n')
+  }
+  await assert.rejects(videoReady(v.bridge(stream([call]),body,async()=>failure('input_video_reference is not supported'))),VideoUnavailable)
+  assert.equal(v.retry(),undefined)
+  assert.equal(input.length,2)
+  let text=''
+  for await (const chunk of await videoReady(v.bridge(failure('rate limit'),body,async()=>stream([])))) text+=chunk
+  assert.match(text,/rate limit/)
+})

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { join,resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync,readFileSync,rmSync } from 'node:fs'
+import { VideoUnavailable } from '../reference/bridge/video.ts'
 import { forward } from '../reference/bridge/forward.ts'
 
 // Run in a disposable copy. The actual MCP issues a short-lived local lease.
@@ -58,4 +59,26 @@ test('MCP -> bridge -> decoder -> SSE -> history',async t=>{
   }
   assert.equal(round,3)
   assert.ok(logs.some(s=>s.includes('VIDEO_REPLAY')))
+
+  // Same thread, verified history, upstream loses support. Only one plain retry.
+  const next={...body,input:[...body.input,answer,{role:'user',content:[{type:'input_text',text:'continue'}]}]}
+  let attempts=0
+  const flaky={...host,post:async (buf:Buffer)=>{
+    const b=JSON.parse(buf.toString())
+    if (++attempts===1) {
+      assert.ok(b.input.some((item:any)=>item.type==='video_read_call_output'))
+      throw new VideoUnavailable()
+    }
+    assert.deepEqual(b.input.slice(0,-1),next.input)
+    assert.match(JSON.stringify(b.input.at(-1)),/temporarily unavailable/)
+    assert.doesNotMatch(buf.toString(),/input_video_reference|video_read_call/)
+    return (async function*(){yield Buffer.from('data: '+JSON.stringify({type:'response.completed',response:{output:[answer]}})+'\n\n')})()
+  }}
+  for(let i=0;i<2;i++) {
+    let result=''
+    for await(const buf of await forward(next,flaky)) result+=buf
+    assert.match(result,/done/)
+  }
+  assert.equal(attempts,3)
+  assert.equal(logs.filter(s=>s.includes('VIDEO_FALLBACK')).length,1)
 })

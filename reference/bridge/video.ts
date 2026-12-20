@@ -125,6 +125,61 @@ export function hideRouterVideo(body: Payload): Payload {
   return result
 }
 
+
+// One negative result is temporary. Match the existing one-minute retry window.
+// Store only a digest. Never log the credential, provider error body or media.
+const suspended = new Map<string,number>()
+export function videoAvailability(route:unknown, credential:string, ttlMs=60_000) {
+  const key=hash([route,credential])
+  return {
+    scope:key,
+    paused:()=> (suspended.get(key)??0)>Date.now(),
+    pause:()=>{
+      const until=Date.now()+ttlMs
+      suspended.set(key,until)
+      setTimeout(()=>{if(suspended.get(key)===until)suspended.delete(key)},ttlMs).unref()
+    }
+  }
+}
+
+export class VideoUnavailable extends Error {}
+export function videoDenied(status:number, data:unknown):boolean {
+  if (![400,403,422].includes(status)) return false
+  let value:any=data
+  if (typeof value==='string') {
+    try { value=JSON.parse(value) } catch { return false }
+  }
+  const err=value?.error??value
+  const msg=typeof err?.message==='string'?err.message:''
+  const code=typeof err?.code==='string'?err.code:''
+  const param=typeof err?.param==='string'?err.param:''
+  const field=String.raw`\b(?:video_read(?:_call(?:_output)?)?|video_metadata_call(?:_output)?|input_video_reference)\b`
+  if (/(?:video_read|input_video_reference)\.[a-z_]/i.test(msg+' '+param)) return false
+  if (!new RegExp(field,'i').test(msg+' '+param)) return false
+  if (/context_length|rate_limit|quota|timeout|invalid_api_key/i.test(code)) return false
+  if (/^(unsupported_tool|unsupported_input_type|unsupported_content_type|feature_not_enabled|unsupported_feature)$/i.test(code)) return true
+  const denial=String.raw`(?:not supported|unsupported|does not support|not enabled|not available (?:for|to)|not allowed|does not have access to|无权使用|不支持|未开通|未启用)`
+  // Do not turn a bad fps, codec or nested argument into an account-wide outage.
+  if (/\b(fps|codec|resolution|format|duration|argument|parameter|frame rate|modality|modalities|size|limit)\b|参数|格式|帧率/i.test(msg)) return false
+  return new RegExp(denial+'[^.\\n]{0,64}'+field+'|'+field+'[^.\\n]{0,64}'+denial,'i').test(msg)
+}
+
+export function withoutVideo(body:Payload):Payload {
+  const plain=hideRouterVideo(body)
+  if (!Array.isArray(plain.input) || !plain.input.some(i=>findKeys(i).length)) return plain
+  const notice={type:'message',role:'developer',content:[{type:'input_text',text:
+    'Router video reading is temporarily unavailable. This request contains no Router video observations. '+
+    'Use visible history only. If video evidence is needed, explain the limitation and use only authorized alternatives.'}]}
+  return {...plain,input:[...plain.input,notice]}
+}
+
+// The bridge buffers through the terminal event. Check before HTTP headers or
+// WS frames are emitted. Never catch errors from an already exposed stream.
+export async function videoReady(stream:AsyncGenerator<Buffer>):Promise<AsyncIterable<Buffer>> {
+  const first=await stream.next()
+  return (async function*(){if (!first.done) yield first.value; yield* stream})()
+}
+
 // Native Codex requests already have their own executor and history. Never
 // register a second reader, intercept their calls, or bind our local lease.
 export function clientOwnsVideo(body: Item): boolean {
@@ -225,8 +280,8 @@ export function videoSession(input: Item[], thread: string, log: (s: string)=>vo
     return out
   }
   let retryKey=''
-  async function prepare(body: Item) {
-    retryKey=hash([thread,[...refs],body])
+  async function prepare(body: Item, scope='') {
+    retryKey=hash([scope,thread,[...refs],body])
     const restored: Item[]=[]
     let n=0
     const replaced = new Set<number>()
@@ -273,6 +328,7 @@ export function videoSession(input: Item[], thread: string, log: (s: string)=>vo
       send: (b: Buffer)=>Promise<AsyncIterable<Buffer>>) {
     let source=initial
     let billed=0
+    let externalAction=false
     for (let round=1;round<=12;round++) {
       const chunks: Buffer[]=[]
       let size=0
@@ -282,8 +338,16 @@ export function videoSession(input: Item[], thread: string, log: (s: string)=>vo
       }
       const events: Item[] = Buffer.concat(chunks).toString().split(/\r?\n/)
         .filter(l=>l.startsWith('data:') && l.slice(5).trim()!=='[DONE]').map(l=>JSON.parse(l.slice(5)))
+      // Never replay a round that may have executed a hosted action.
+      const hosted=(i:Item)=>/^(mcp_call|computer_call|code_interpreter_call|image_generation_call|shell_call|apply_patch_call)$/.test(i?.type)
+      externalAction ||= events.some(e=>hosted(e.item)||e.response?.output?.some?.(hosted))
       const final=events.find(e=>e.type==='response.completed')?.response
       if (!final) {
+        const failed=events.find(e=>e.type==='error'||e.type==='response.failed')
+        if (!externalAction && failed && !events.some(e=>e.type==='response.cancelled'||e.type==='response.incomplete') &&
+            videoDenied(failed.status??failed.status_code??400,failed.response?.error??failed.error??failed)) {
+          throw new VideoUnavailable()
+        }
         if (!events.some(e=>['error','response.failed','response.incomplete','response.cancelled'].includes(e.type)))
           throw new ApiError(502,'视频响应中断')
         yield* chunks
@@ -303,7 +367,12 @@ export function videoSession(input: Item[], thread: string, log: (s: string)=>vo
           if (round===12) throw new ApiError(400,'视频分析超过 12 轮')
           const next=Buffer.from(JSON.stringify(body))
           if (next.length>240*MiB) throw new ApiError(400,'context_length_exceeded')
-          source=await send(next)
+          try { source=await send(next) }
+          catch (error) {
+            if (externalAction && error instanceof VideoUnavailable)
+              throw new ApiError(502,'Video unavailable after hosted action; automatic replay disabled')
+            throw error
+          }
           continue
         }
       }
