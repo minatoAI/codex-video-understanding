@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex 视频接入"
-  short_description: "把客户端视频读取接入现有网关并验证工作区、跨轮历史与回滚"
+  short_description: "安装独立视频 MCP，验证音画读取、连续追问与回滚"
   default_prompt: "使用 $codex-video-setup 评估并适配我的 Codex 视频接入。"

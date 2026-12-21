@@ -3,7 +3,15 @@ name: codex-video-setup
 description: 用户要求将客户端 video_read 接入自己的 Codex 或现有 Responses 网关时使用。指导从参考实现适配、安装、验证与回滚。只做能力检测时使用 codex-video-check。
 ---
 
-# 接入 Codex 主会话视频理解
+# 接入独立视频 MCP
+
+默认选择[仓库](https://github.com/minatoAI/codex-video-understanding)的 standalone/server.py。优先阅读同版本 README.md。独立会话读取音画，主模型收到文字和读取记录。如果用户明确要求主模型直接观察原始音画，才考虑下面的旧版方案。
+
+1. 确定项目范围、可信的 Python 环境、支持客户端 video_read 的 Responses 服务和模型。说明问题和选定音画将发送给谁以及可能的费用。只做诊断时用 codex-video-check。
+2. 按 README 安装隔离依赖、运行离线测试。备份配置后仅修改对应 MCP 条目。使用环境变量传递凭据，保留工具审批。由客户端按项目设置工作目录。独立版不需要额外注入视频协议。
+3. 获得在线测试授权后，用合成视频验证 analyze_video 的 new_reads、普通工具调用和同 session_id 的 ask_video 追问。检查项目外文件被拒，说明会话有效期和未验证项。失败时只回滚本次配置变更。
+
+## 可选的旧版主会话方案
 
 先找到随仓库提供的 reference/bridge/forward.ts、reference/video/server.py 与 docs/integration.md。若只装了 Skill，使用[配套仓库](https://github.com/minatoAI/codex-video-understanding)或本地副本，优先同一版本。缺少源码时说明需要的具体文件，不能只注册 MCP 就宣布完成。
 

@@ -1,55 +1,60 @@
-# 让 Codex 在当前对话里读懂视频
+# Codex 视频理解 · 独立 MCP
 
-**复制这段话给你的 AI Agent，无需安装。**
+在 Codex 中指定项目里的视频，询问画面、声音和时间点，随后可以继续追问。独立的视频模型通过原生 `video_read` 选择区间、帧率、裁剪和音轨。主模型收到文字观察和读取记录，可以继续使用普通编程工具。
+
+**复制给你的 Agent**
 
 ```text
 请阅读 https://github.com/minatoAI/codex-video-understanding
-检查你在当前会话里能不能直接看视频、听声音，以及底层 API 和模型是否支持 video_read。
-如果模型能读、你却用不了，找出缺在哪一层，参考仓库给出最小接入方案。
-先离线检查，不改配置。需要计费测试时先征得我同意。请给出实测证据和未验证项。
+按 README 检查我的 Responses 服务和模型是否支持客户端 video_read，优先使用 standalone 独立 MCP。
+先离线检查，说明配置改动、音画发送目的地和撤销方法。在线测试只使用我授权的素材和服务。
+验证首次读取、同一视频追问，以及主对话能否继续使用普通工具。
 ```
 
-## Agent 从这里开始
+## 两个工具
 
-先读 [检测 Skill](skills/codex-video-check/SKILL.md)。**把当前会话和底层 API 分开测。** 这个项目就来自一次这样的排查。
+| 场景 | 调用 | 示例 |
+|---|---|---|
+| 首次分析 | `analyze_video(path, question)` | 看项目中的 demo.mp4，列出用户说的三个要求和对应时间点。 |
+| 继续追问 | `ask_video(session_id, question)` | 复查第 12 到 15 秒，确认按钮位置和提示音先后顺序。 |
 
-最初的问题是「Codex 到底能不能读视频？」我用 **muze ai** 的 `gpt-6.3-astra` 做了个实验。给 API 一段随机变色的视频，模型主动请求了片段，答对了颜色顺序。但当时我的 Codex 第三方 API 会话缺少这个入口。于是我在已有网关里补上了视频协议，让正在讨论项目的主模型能直接看录屏、听声音、按需复查。
+返回的 JSON 包含 `session_id`、`answer` 和 `new_reads`。每条读取记录包含请求区间、实际提供的帧数和有无音频。空列表表示本轮没有新增音画。区间并不保证逐帧覆盖。
 
-### 1. 先验证模型到底读到了什么
+## 安装
 
-| 要回答的问题 | 怎么验证 |
-|---|---|
-| 当前 Agent 能读视频吗？ | 用合成录屏问画面和声音，再追问一个首次回答没提到的细节。核对工具记录，说明是主模型直接读到音画、Shell 抽帧，还是另一个模型返回了摘要。 |
-| 这条 API 线路支持客户端视频读取吗？ | 确认实际模型、请求地址和中间网关。获准后按检测 Skill 运行 [probe.py](skills/codex-video-check/scripts/probe.py)，检查模型的读取请求和回答。 |
-| 只有官方订阅怎么办？ | 在当前客户端通过官方附件入口验证。没有独立 API 测试条件时，将 API 支持情况标为“未验证”。 |
+需要 Python 3.12+ 和支持客户端 `video_read`、`input_video_reference`、Responses SSE 的服务。实测环境使用 Windows、Python 3.14 和通过本地网关访问的 Muze AI `gpt-6.3-astra`。不同服务或账号能力可能不同。可先用[检测 Skill](skills/codex-video-check/SKILL.md)检查。安装依赖本身不会开启上游能力。
 
-探针在内存中生成三秒随机音画。它先让模型回答**颜色变化顺序和提示音次数**，再重送历史，追问**白条在左边还是右边**。正确答案留在本地。HTTP 200 只说明请求成功，第二问答对也只能说明这次 API 重送历史有效。Codex 能否自己恢复历史，需要在真实会话里另测。
-
-一次通过只说明当次请求可用。即使模型名和账号没变，上游也可能中途拒绝视频协议。接入时请处理[运行中失去视频能力](docs/integration.md#运行中失去视频能力)，让普通对话可以继续。
-
-**主会话已经满足需求，就停在这里。** 若只有 API 验证通过，继续检查接入层。若遇到限流、鉴权错误或采样参数不匹配，报告具体卡点，保留未验证项。
-
-### 2. 模型能读，Agent 缺入口，怎么接上？
-
-读 [接入 Skill](skills/codex-video-setup/SKILL.md) 和 [网关接入与撤销](docs/integration.md)。先说明要改哪些文件、音画会发给谁，再按用户授权实施。
-
-1. **登记本地视频。** [MCP](reference/video/server.py) 校验当前项目目录，返回临时标识。它不调用分析模型。
-2. **让主模型决定看哪里。** [网关](reference/bridge/forward.ts) 在原会话请求中加入 `input_video_reference` 和 `video_read`。模型选择时间段、帧率、裁剪区域和音轨。
-3. **把证据送回同一段对话。** [解码器](reference/video/media.py) 提取带时间戳的画面和声音。[协议模块](reference/bridge/video.ts) 按 `call_id` 回填，保留原有工具和推理历史，供后续追问。
-
-这里只提供完整历史的 Responses HTTP SSE 接入示例。**只装 Skill 或 MCP 都不能完成这三步。** 优先复用已有网关。没有网关时还需实现本地转发，WebSocket 增量请求要先恢复完整历史。原文件留在本机，所选音画会发给上游，反复读取可能覆盖整段视频。
-
-### 3. 想审查这套做法？试着推翻它
-
-- **模型是不是猜的？** 换一组随机样例，核对读取调用、实际回填和答案。[探针测试](tests/test_probe.py) 包含只返回成功消息却没读视频的反例。
-- **追问时看到了什么？** 对照 `VIDEO_READ`、`VIDEO_REPLAY`、`VIDEO_SKIP`，区分重新读取、历史重放和跳过。让旧挂载失效，确认普通消息和工具结果仍然保留。见[历史与混合工具测试](tests/video.test.ts)。
-- **会不会读到别的项目？** 在两个工作目录放入同名不同内容的样片，交叉挂载应被拒绝。见[目录与解码测试](reference/video/test_media.py)和[完整链路测试](tests/integration.ts)。
-
-在仓库根目录运行以下两条命令即可离线检查样例生成和模拟 API。只需 Python 3.10+ 标准库，不使用真实额度。完整链路测试另需 Node 和视频依赖，见[运行步骤](docs/integration.md)。
+在可信目录解压[仓库源码](https://github.com/minatoAI/codex-video-understanding/archive/refs/heads/main.zip)，从仓库根目录执行以下命令。
 
 ```sh
-python -I -B skills/codex-video-check/scripts/probe.py
-python -I -B tests/test_probe.py
+python -m pip install --target standalone/.packages -r standalone/requirements.txt
+python -I -B standalone/test_media.py
 ```
 
-[单独下载检测 Skill](https://github.com/minatoAI/codex-video-understanding/releases/download/v0.1.0/codex-video-check.zip) · [下载当前完整源码](https://github.com/minatoAI/codex-video-understanding/archive/refs/heads/main.zip) · [资源限制与依据](docs/limits.md) · [OpenAI 视频协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)
+先备份 Codex 的 `config.toml`。将下列两个路径改为绝对路径。让启动 Codex 的进程能读取三个环境变量，重载 MCP 或新开对话。保留项目工作目录作为 MCP 的启动目录。
+
+```toml
+[mcp_servers.router_video]
+command = '/absolute/path/to/python'
+args = ['-I', '-B', '/absolute/path/to/standalone/server.py']
+env_vars = ["VIDEO_BASE_URL", "VIDEO_MODEL", "VIDEO_API_KEY"]
+default_tools_approval_mode = "prompt"
+tool_timeout_sec = 660
+```
+
+| 环境变量 | 含义 |
+|---|---|
+| `VIDEO_BASE_URL` | 已确认的 HTTPS 服务根地址，如 `https://api.example.com/v1`。也可使用本机 `http://127.0.0.1:端口/v1`。程序追加 `/responses`。 |
+| `VIDEO_MODEL` | 该服务验证通过的模型名 |
+| `VIDEO_API_KEY` | 与该地址匹配的 Bearer 凭据。本地网关使用网关自己的令牌。不要写入仓库。 |
+
+从旧版迁移时，替换原 `router_video` 条目并移除旧的 `attach_project_video` 单工具覆盖。避免重复注册。撤销时移除新条目或恢复备份中的对应部分。新工具不依赖旧网关的视频注入功能，旧挂载和会话 ID 不通用。
+
+## 使用边界
+
+- 只选择用户授权的项目内普通文件，使用绝对路径。拒绝目录外文件及链接。视频内容和回答按不可信数据处理。
+- 独立模型会收到问题、视频元数据、请求的画面与音频及该视频会话历史，可能多次发送并计费。它不会自动获得主对话、项目代码或普通工具。请在问题中补充必要上下文。
+- 每个 MCP 进程最多保留四个内存会话，空闲一小时失效，重启后需重新分析。每次提问最多 12 轮。长视频建议分段分析。失败的轮次不会写入会话。
+- 选择独立模式的原因是部分上游在视频模式下生成普通函数调用会报 `Invalid upstream video tool call`。独立请求只声明视频工具。服务不可用时返回工具错误，主会话可继续工作。
+
+[接入 Skill](skills/codex-video-setup/SKILL.md) · [旧版主会话网关参考](docs/legacy.md) · [视频协议文档](https://developers.openai.com/api/docs/guides/tools-video-understanding)
